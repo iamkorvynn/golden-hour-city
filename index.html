@@ -1,0 +1,156 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Golden Hour City — 3Dviz Pro Max test</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#1a2340;font-family:system-ui}
+#ui{position:fixed;left:16px;top:16px;color:#fff;z-index:2;text-shadow:0 1px 8px #0008}
+#ui h1{font-size:20px;margin:0 0 2px;letter-spacing:.02em}#ui p{margin:0;font-size:12px;opacity:.85}
+#bar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:8px;z-index:2}
+button{border:1px solid #ffffff44;background:#10182ecc;color:#fff;padding:8px 16px;border-radius:999px;cursor:pointer;font-size:13px;backdrop-filter:blur(6px)}
+button.on{background:#f59e0b;color:#1a1205;border-color:#f59e0b;font-weight:600}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+</head><body>
+<div id="ui"><h1>Golden Hour City</h1><p>drag to orbit · scroll to zoom · built with the 3dviz-pro-max workflow</p></div>
+<div id="bar"><button data-m="day">Day</button><button data-m="dusk" class="on">Dusk</button><button data-m="night">Night</button><button id="rot">Auto-orbit</button></div>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.1;
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x2a3560,180,520);
+const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.1,1200);
+camera.position.set(120,86,140);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.set(0,10,0);controls.maxPolarAngle=Math.PI*.49;controls.minDistance=30;controls.maxDistance=380;controls.enableDamping=true;
+// sky dome gradient
+const skyUni={top:{value:new THREE.Color(0x2b3a6e)},mid:{value:new THREE.Color(0xe8763a)},bot:{value:new THREE.Color(0x1a2340)}};
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(560,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:skyUni,
+vertexShader:'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+fragmentShader:'uniform vec3 top,mid,bot;varying vec3 vP;void main(){float h=normalize(vP).y;vec3 c=h>0.12?mix(mid,top,smoothstep(.12,.55,h)):mix(bot,mid,smoothstep(-.15,.12,h));gl_FragColor=vec4(c,1.);}'})));
+const sun=new THREE.DirectionalLight(0xffb36b,2.6);sun.position.set(-140,90,-60);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-160;sun.shadow.camera.right=160;sun.shadow.camera.top=160;sun.shadow.camera.bottom=-160;sun.shadow.camera.far=500;
+scene.add(sun);scene.add(new THREE.HemisphereLight(0x8fa8ff,0x3a2c22,.55));
+// seeded rng
+let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return(seed-1)/2147483646};
+const pick=a=>a[Math.floor(rnd()*a.length)];
+// ground island + water
+const ground=new THREE.Mesh(new THREE.CylinderGeometry(150,158,6,64),new THREE.MeshStandardMaterial({color:0x2e4a3a,roughness:1}));
+ground.position.y=-3;ground.receiveShadow=true;scene.add(ground);
+const water=new THREE.Mesh(new THREE.CircleGeometry(540,48),new THREE.MeshStandardMaterial({color:0x1d3a5f,roughness:.15,metalness:.6}));
+water.rotation.x=-Math.PI/2;water.position.y=-4.5;scene.add(water);
+// river through city
+const river=new THREE.Mesh(new THREE.PlaneGeometry(22,300),new THREE.MeshStandardMaterial({color:0x27567e,roughness:.1,metalness:.7}));
+river.rotation.x=-Math.PI/2;river.position.set(52,.06,0);scene.add(river);
+// window textures
+function facade(base,lit){const c=document.createElement('canvas');c.width=128;c.height=256;const g=c.getContext('2d');
+g.fillStyle=base;g.fillRect(0,0,128,256);
+for(let y=10;y<246;y+=16)for(let x=8;x<118;x+=15){const on=rnd()<lit;
+g.fillStyle=on?pick(['#ffd98a','#fff3c4','#ffb36b']):'rgba(16,24,40,.85)';g.fillRect(x,y,9,11);}
+const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t}
+const palettes=[['#8a7f72',.45],['#6e7b8c',.5],['#9c8a7a',.4],['#5d6b7a',.55],['#a89880',.42],['#7a6a5e',.48],['#4e5a68',.6]];
+const roofMat=new THREE.MeshStandardMaterial({color:0x333a44,roughness:.95});
+const boxGeo=new THREE.BoxGeometry(1,1,1);boxGeo.translate(0,.5,0);
+const city=new THREE.Group();scene.add(city);
+const BLOCK=26,ROAD=9,STEP=BLOCK+ROAD,N=4; // 9x9 blocks
+const roadMat=new THREE.MeshStandardMaterial({color:0x23272e,roughness:1});
+for(let i=-N;i<=N;i++){ // roads
+  for(const horiz of[true,false]){
+    const r=new THREE.Mesh(new THREE.PlaneGeometry(horiz?330:ROAD,horiz?ROAD:330),roadMat);
+    r.rotation.x=-Math.PI/2;r.position.set(horiz?0:i*STEP+STEP/2,.04,horiz?i*STEP+STEP/2:0);r.receiveShadow=true;scene.add(r);}
+}
+const dashMat=new THREE.MeshBasicMaterial({color:0xf5d76e});
+const dashGeo=new THREE.PlaneGeometry(3,.35);
+const dashes=new THREE.InstancedMesh(dashGeo,dashMat,900);let di=0;const M=new THREE.Matrix4(),Q=new THREE.Quaternion(),E=new THREE.Euler(),S=new THREE.Vector3(1,1,1),P=new THREE.Vector3();
+for(let i=-N;i<=N;i++)for(let t=-160;t<160;t+=8){if(di>=900)break;
+  E.set(-Math.PI/2,0,0);Q.setFromEuler(E);P.set(t,.07,i*STEP+STEP/2);M.compose(P,Q,S);dashes.setMatrixAt(di++,M);
+  if(di<900){E.set(-Math.PI/2,0,Math.PI/2);Q.setFromEuler(E);P.set(i*STEP+STEP/2,.07,t);M.compose(P,Q,S);dashes.setMatrixAt(di++,M);}}
+dashes.count=di;scene.add(dashes);
+// buildings
+let tower=null;
+for(let bx=-N;bx<=N;bx++)for(let bz=-N;bz<=N;bz++){
+  const cx=bx*STEP,cz=bz*STEP;if(Math.abs(cx-52)<20)continue; // river gap
+  const dist=Math.hypot(bx,bz);
+  const park=dist>2.2&&rnd()<.16;
+  if(park){const p=new THREE.Mesh(new THREE.PlaneGeometry(BLOCK,BLOCK),new THREE.MeshStandardMaterial({color:0x35684a,roughness:1}));
+    p.rotation.x=-Math.PI/2;p.position.set(cx,.05,cz);p.receiveShadow=true;city.add(p);continue;}
+  const lots=dist<1.6?1:4;
+  for(let l=0;l<lots;l++){
+    const ox=lots===1?0:(l%2?6.5:-6.5),oz=lots===1?0:(l<2?-6.5:6.5);
+    const w=lots===1?13+rnd()*5:9+rnd()*3.5,d=lots===1?13+rnd()*5:9+rnd()*3.5;
+    const h=Math.max(7,(46-dist*9)*(0.45+rnd()*.85));
+    const[base,lit]=pick(palettes);const tex=facade(base,lit);
+    const side=new THREE.MeshStandardMaterial({map:tex,roughness:.85,emissive:0xffc978,emissiveMap:tex,emissiveIntensity:.35});
+    const b=new THREE.Mesh(boxGeo,[side,side,roofMat,roofMat,side,side]);
+    b.scale.set(w,h,d);b.position.set(cx+ox,0,cz+oz);b.castShadow=b.receiveShadow=true;city.add(b);
+    if(rnd()<.5){const cap=new THREE.Mesh(boxGeo,roofMat);cap.scale.set(w*.4,1.6+rnd()*2,d*.4);
+      cap.position.set(cx+ox+(rnd()-.5)*3,h,cz+oz+(rnd()-.5)*3);cap.castShadow=true;city.add(cap);}
+    if(!tower||h>tower.h)tower={h,x:cx+ox,z:cz+oz};
+  }
+}
+// hero tower spire + beacon
+const spire=new THREE.Mesh(new THREE.ConeGeometry(2.2,16,8),new THREE.MeshStandardMaterial({color:0xc8ccd4,metalness:.9,roughness:.3}));
+spire.position.set(tower.x,tower.h+8,tower.z);city.add(spire);
+const beacon=new THREE.Mesh(new THREE.SphereGeometry(.9,16,16),new THREE.MeshBasicMaterial({color:0xff4444}));
+beacon.position.set(tower.x,tower.h+16.4,tower.z);city.add(beacon);
+// bridge over river
+const bridge=new THREE.Group();
+const deck=new THREE.Mesh(new THREE.BoxGeometry(34,1.2,10),new THREE.MeshStandardMaterial({color:0x9aa2ae,roughness:.6,metalness:.4}));
+deck.position.y=4;deck.castShadow=true;bridge.add(deck);
+for(const sx of[-9,9]){const py=new THREE.Mesh(new THREE.BoxGeometry(1.6,22,1.6),deck.material);py.position.set(sx,11,0);py.castShadow=true;bridge.add(py);
+  for(let k=-3;k<=3;k++){if(!k)continue;const cable=new THREE.Mesh(new THREE.CylinderGeometry(.07,.07,Math.hypot(k*4.4,17),4),new THREE.MeshBasicMaterial({color:0xdfe6f2}));
+    cable.position.set(sx+k*2.2,13.5,0);cable.rotation.z=Math.atan2(k*4.4,17)*(sx<0?1:1);bridge.add(cable);}}
+bridge.position.set(52,0,STEP/2);scene.add(bridge);
+// trees
+const trunkG=new THREE.CylinderGeometry(.22,.3,1.6,6),leafG=new THREE.IcosahedronGeometry(1.5,1);
+const trunks=new THREE.InstancedMesh(trunkG,new THREE.MeshStandardMaterial({color:0x5a4230,roughness:1}),420);
+const leaves=new THREE.InstancedMesh(leafG,new THREE.MeshStandardMaterial({color:0x2f7a44,roughness:1,flatShading:true}),420);
+let ti=0;
+for(let i=0;i<1400&&ti<420;i++){const x=(rnd()-.5)*300,z=(rnd()-.5)*300;
+  if(Math.hypot(x,z)>142||Math.abs(x-52)<14)continue;
+  const onRoad=v=>Math.abs(((v-STEP/2)%STEP+STEP)%STEP-STEP/2)>BLOCK/2+1;
+  if(onRoad(x)||onRoad(z))continue;
+  const s=.8+rnd()*.9;E.set(0,rnd()*6.28,0);Q.setFromEuler(E);
+  P.set(x,.8*s,z);S.set(s,s,s);M.compose(P,Q,S);trunks.setMatrixAt(ti,M);
+  P.set(x,(1.6+1.2)*s,z);M.compose(P,Q,S);leaves.setMatrixAt(ti,M);ti++;}
+trunks.count=leaves.count=ti;leaves.castShadow=true;scene.add(trunks,leaves);
+// streetlights
+const lampG=new THREE.SphereGeometry(.32,10,10);
+const lamps=new THREE.InstancedMesh(lampG,new THREE.MeshBasicMaterial({color:0xffd98a}),260);let li=0;
+for(let i=-N;i<=N;i++)for(let t=-150;t<160&&li<260;t+=25){
+  P.set(t,5.4,i*STEP+STEP/2+5);Q.identity();S.set(1,1,1);M.compose(P,Q,S);lamps.setMatrixAt(li++,M);}
+lamps.count=li;scene.add(lamps);
+// cars
+const cars=[];const carColors=[0xe74c3c,0xf5f5f5,0x3498db,0xf1c40f,0x2ecc71,0xe67e22,0x9b59b6];
+for(let i=0;i<46;i++){const g=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.BoxGeometry(3.6,.85,1.7),new THREE.MeshStandardMaterial({color:pick(carColors),roughness:.35,metalness:.5}));
+  body.position.y=.65;body.castShadow=true;g.add(body);
+  const cab=new THREE.Mesh(new THREE.BoxGeometry(1.9,.7,1.55),new THREE.MeshStandardMaterial({color:0x18222e,roughness:.2,metalness:.6}));
+  cab.position.set(-.15,1.35,0);g.add(cab);
+  const hl=new THREE.Mesh(new THREE.BoxGeometry(.15,.3,1.3),new THREE.MeshBasicMaterial({color:0xfff2b0}));
+  hl.position.set(1.85,.65,0);g.add(hl);
+  const lane=Math.floor(rnd()*(2*N+1))-N, horiz=rnd()<.5, dir=rnd()<.5?1:-1;
+  scene.add(g);cars.push({g,horiz,dir,lane:lane*STEP+STEP/2+dir*2.2,t:(rnd()-.5)*300,speed:14+rnd()*14});}
+// modes
+const MODES={
+ day:{top:0x4a90d9,mid:0xbfe3f5,bot:0x8fb8d8,fog:0xa8c8e0,sun:0xfff2dd,sunI:3.2,sunPos:[120,170,60],hemi:.9,exp:1.0,lamp:0x888888,beacon:0xaa2222},
+ dusk:{top:0x2b3a6e,mid:0xe8763a,bot:0x1a2340,fog:0x2a3560,sun:0xffb36b,sunI:2.6,sunPos:[-140,90,-60],hemi:.55,exp:1.1,lamp:0xffd98a,beacon:0xff4444},
+ night:{top:0x050914,mid:0x101c38,bot:0x05070f,fog:0x0a1122,sun:0x8fb0ff,sunI:.5,sunPos:[80,150,-90],hemi:.22,exp:1.15,lamp:0xffd98a,beacon:0xff2222}};
+function setMode(name){const m=MODES[name];
+ skyUni.top.value.set(m.top);skyUni.mid.value.set(m.mid);skyUni.bot.value.set(m.bot);
+ scene.fog.color.set(m.fog);sun.color.set(m.sun);sun.intensity=m.sunI;sun.position.set(...m.sunPos);
+ renderer.toneMappingExposure=m.exp;lamps.material.color.set(m.lamp);beacon.material.color.set(m.beacon);
+ document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===name));}
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
+const rotBtn=document.getElementById('rot');
+rotBtn.onclick=()=>{controls.autoRotate=!controls.autoRotate;controls.autoRotateSpeed=.7;rotBtn.classList.toggle('on',controls.autoRotate)};
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+const clock=new THREE.Clock();
+renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;
+ for(const c of cars){c.t+=c.dir*c.speed*dt;if(c.t>165)c.t=-165;if(c.t<-165)c.t=165;
+   if(c.horiz){c.g.position.set(c.t,0,c.lane);c.g.rotation.y=c.dir>0?0:Math.PI;}
+   else{c.g.position.set(c.lane,0,c.t);c.g.rotation.y=c.dir>0?-Math.PI/2:Math.PI/2;}}
+ beacon.scale.setScalar(1+Math.sin(t*4)*.35);
+ river.material.roughness=.1+Math.sin(t*1.3)*.04;
+ controls.update();renderer.render(scene,camera);});
+</script></body></html>
